@@ -104,7 +104,7 @@ ggplot(diabetes, aes(
   ) +
   theme_minimal()
 
-
+# Splitting the dataset
 set.seed(123)
 
 train_index <- createDataPartition(
@@ -124,7 +124,7 @@ dim(test_data)
 prop.table(table(train_data$Outcome))
 prop.table(table(test_data$Outcome))
 
-
+# Cross-validation configuration
 control <- trainControl(
   method = "repeatedcv",
   number = 5,
@@ -134,7 +134,7 @@ control <- trainControl(
   savePredictions = "final"
 )
 
-
+# Logistic regression
 set.seed(123)
 
 logistic_model <- train(
@@ -157,7 +157,7 @@ print(logistic_model)
 # Model summary
 summary(logistic_model$finalModel)
 
-
+# Random forest
 set.seed(123)
 
 rf_model <- train(
@@ -176,7 +176,6 @@ print(rf_model)
 
 # Best tuning parameters
 rf_model$bestTune
-
 
 # Logistic regression predictions
 log_pred <- predict(
@@ -202,7 +201,7 @@ rf_prob <- predict(
   type = "prob"
 )[, "Yes"]
 
-
+# Model evaluation
 evaluate_model <- function(actual, predicted, probability) {
 
   cm <- confusionMatrix(
@@ -261,7 +260,7 @@ comparison <- bind_rows(
 
 print(comparison)
 
-
+# ROC curve visualization
 roc_data <- bind_rows(
   data.frame(
     FPR = 1 - log_results$roc$specificities,
@@ -292,7 +291,7 @@ ggplot(
   ) +
   theme_minimal()
 
-
+# Feature importance
 importance <- varImp(rf_model)
 
 print(importance)
@@ -302,7 +301,7 @@ plot(
   main = "Random Forest Variable Importance"
 )
 
-
+#  Performance comparison visualization
 comparison_long <- comparison %>%
   tidyr::pivot_longer(
     cols = c(
