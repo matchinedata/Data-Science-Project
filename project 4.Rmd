@@ -1,0 +1,365 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+```{r}
+installed <- rownames(installed.packages())
+
+for (p in packages) {
+  if (!p %in% installed) {
+    install.packages(p)
+  }
+}
+
+# Load libraries
+library(mlbench)
+library(caret)
+library(randomForest)
+library(pROC)
+library(ggplot2)
+library(dplyr)
+
+#  Importing the dataset
+data("PimaIndiansDiabetes")
+
+# Create working dataset
+
+# Examine dataset
+head(diabetes)
+str(diabetes)
+summary(diabetes)
+
+# Check dimensions
+dim(diabetes)
+
+# Examine outcome distribution
+table(diabetes$diabetes)
+
+# Data preprocessing
+# Identify variables where zero is an invalid measurement
+zero_vars <- c(
+  "glucose",
+  "pressure",
+  "triceps",
+  "insulin",
+  "mass"
+)
+
+# Replace invalid zeros with NA
+for (v in zero_vars) {
+  diabetes[[v]][diabetes[[v]] == 0] <- NA
+}
+
+# Convert outcome into binary classification labels
+diabetes$Outcome <- factor(
+  ifelse(diabetes$diabetes == "pos", "Yes", "No"),
+  levels = c("Yes", "No")
+)
+
+# Remove original outcome column
+diabetes$diabetes <- NULL
+
+# Check missing values
+colSums(is.na(diabetes))
+
+# Examine class distribution
+table(diabetes$Outcome)
+
+# Exploratory data analysis
+# Outcome distribution
+ggplot(diabetes, aes(x = Outcome, fill = Outcome)) +
+  geom_bar() +
+  labs(
+    title = "Distribution of Diabetes Outcomes",
+    x = "Diabetes Status",
+    y = "Number of Patients"
+  ) +
+  theme_minimal()
+
+# Glucose distribution
+ggplot(diabetes, aes(x = glucose, fill = Outcome)) +
+  geom_histogram(
+    bins = 30,
+    alpha = 0.6,
+    position = "identity"
+  ) +
+  labs(
+    title = "Glucose Distribution by Diabetes Outcome",
+    x = "Glucose Level",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+
+# BMI and glucose relationship
+ggplot(diabetes, aes(
+  x = glucose,
+  y = mass,
+  color = Outcome
+)) +
+  geom_point(alpha = 0.6) +
+  labs(
+    title = "Relationship Between Glucose and BMI",
+    x = "Glucose",
+    y = "BMI"
+  ) +
+  theme_minimal()
+
+
+set.seed(123)
+
+train_index <- createDataPartition(
+  diabetes$Outcome,
+  p = 0.80,
+  list = FALSE
+)
+
+train_data <- diabetes[train_index, ]
+test_data <- diabetes[-train_index, ]
+
+# Check dimensions
+dim(train_data)
+dim(test_data)
+
+# Compare class distributions
+prop.table(table(train_data$Outcome))
+prop.table(table(test_data$Outcome))
+
+
+control <- trainControl(
+  method = "repeatedcv",
+  number = 5,
+  repeats = 3,
+  classProbs = TRUE,
+  summaryFunction = twoClassSummary,
+  savePredictions = "final"
+)
+
+
+set.seed(123)
+
+logistic_model <- train(
+  Outcome ~ .,
+  data = train_data,
+  method = "glm",
+  family = binomial,
+  metric = "ROC",
+  trControl = control,
+  preProcess = c(
+    "medianImpute",
+    "center",
+    "scale"
+  )
+)
+
+# Display model
+print(logistic_model)
+
+# Model summary
+summary(logistic_model$finalModel)
+
+
+set.seed(123)
+
+rf_model <- train(
+  Outcome ~ .,
+  data = train_data,
+  method = "rf",
+  metric = "ROC",
+  trControl = control,
+  tuneLength = 5,
+  ntree = 500,
+  preProcess = "medianImpute"
+)
+
+# Display model
+print(rf_model)
+
+# Best tuning parameters
+rf_model$bestTune
+
+
+# Logistic regression predictions
+log_pred <- predict(
+  logistic_model,
+  newdata = test_data
+)
+
+log_prob <- predict(
+  logistic_model,
+  newdata = test_data,
+  type = "prob"
+)[, "Yes"]
+
+# Random forest predictions
+rf_pred <- predict(
+  rf_model,
+  newdata = test_data
+)
+
+rf_prob <- predict(
+  rf_model,
+  newdata = test_data,
+  type = "prob"
+)[, "Yes"]
+
+
+evaluate_model <- function(actual, predicted, probability) {
+
+  cm <- confusionMatrix(
+    data = factor(predicted, levels = c("Yes", "No")),
+    reference = factor(actual, levels = c("Yes", "No")),
+    positive = "Yes"
+  )
+
+  roc_result <- roc(
+    response = actual,
+    predictor = probability,
+    levels = c("No", "Yes"),
+    direction = "<",
+    quiet = TRUE
+  )
+
+  results <- data.frame(
+    Accuracy = unname(cm$overall["Accuracy"]),
+    Precision = unname(cm$byClass["Precision"]),
+    Recall = unname(cm$byClass["Recall"]),
+    Specificity = unname(cm$byClass["Specificity"]),
+    F1 = unname(cm$byClass["F1"]),
+    AUC = as.numeric(auc(roc_result))
+  )
+
+  return(list(
+    metrics = results,
+    confusion = cm,
+    roc = roc_result
+  ))
+}
+
+# Evaluate both models
+log_results <- evaluate_model(
+  test_data$Outcome,
+  log_pred,
+  log_prob
+)
+
+rf_results <- evaluate_model(
+  test_data$Outcome,
+  rf_pred,
+  rf_prob
+)
+
+# Print confusion matrices
+log_results$confusion
+rf_results$confusion
+
+# Display performance metrics
+comparison <- bind_rows(
+  Logistic_Regression = log_results$metrics,
+  Random_Forest = rf_results$metrics,
+  .id = "Model"
+)
+
+print(comparison)
+
+
+roc_data <- bind_rows(
+  data.frame(
+    FPR = 1 - log_results$roc$specificities,
+    TPR = log_results$roc$sensitivities,
+    Model = "Logistic Regression"
+  ),
+  data.frame(
+    FPR = 1 - rf_results$roc$specificities,
+    TPR = rf_results$roc$sensitivities,
+    Model = "Random Forest"
+  )
+)
+
+ggplot(
+  roc_data,
+  aes(x = FPR, y = TPR, color = Model)
+) +
+  geom_line(linewidth = 1.2) +
+  geom_abline(
+    intercept = 0,
+    slope = 1,
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "ROC Curve Comparison",
+    x = "False Positive Rate",
+    y = "True Positive Rate"
+  ) +
+  theme_minimal()
+
+
+importance <- varImp(rf_model)
+
+print(importance)
+
+plot(
+  importance,
+  main = "Random Forest Variable Importance"
+)
+
+
+comparison_long <- comparison %>%
+  tidyr::pivot_longer(
+    cols = c(
+      Accuracy,
+      Precision,
+      Recall,
+      F1,
+      AUC
+    ),
+    names_to = "Metric",
+    values_to = "Score"
+  )
+
+ggplot(
+  comparison_long,
+  aes(
+    x = Metric,
+    y = Score,
+    fill = Model
+  )
+) +
+  geom_col(
+    position = "dodge"
+  ) +
+  labs(
+    title = "Predictive Model Performance Comparison",
+    x = "Evaluation Metric",
+    y = "Performance Score"
+  ) +
+  theme_minimal()
+
+
+# Save performance comparison
+write.csv(
+  comparison,
+  "diabetes_model_comparison.csv",
+  row.names = FALSE
+)
+
+# Save ROC visualization
+ggsave(
+  "ROC_Comparison.png",
+  width = 8,
+  height = 6
+)
+
+# Save feature importance
+png(
+  "Feature_Importance.png",
+  width = 1000,
+  height = 700
+)
+
+plot(importance)
+
+dev.off()
+
+
+```
+
