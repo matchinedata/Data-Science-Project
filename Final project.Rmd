@@ -1,0 +1,125 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+```{r}
+library(mlbench)
+library(ggplot2)
+library(dplyr)
+library(caret)
+library(randomForest)
+library(pROC)
+
+data("PimaIndiansDiabetes")
+
+diabetes <- PimaIndiansDiabetes
+
+head(diabetes)
+str(diabetes)
+summary(diabetes)
+
+dim(diabetes)
+
+# Data Cleaning
+zero_vars <- c(
+  "glucose",
+  "pressure",
+  "triceps",
+  "insulin",
+  "mass"
+)
+
+for (v in zero_vars) {
+  diabetes[[v]][diabetes[[v]] == 0] <- NA
+}
+
+colSums(is.na(diabetes))
+
+# ggplot(diabetes, aes(x = diabetes)) +
+  geom_bar(fill = "steelblue") +
+  labs(
+    title = "Distribution of Diabetes Outcomes",
+    x = "Diabetes Status",
+    y = "Number of Observations"
+  ) +
+  theme_minimal()
+  
+  # Training and Testing Data
+  set.seed(123)
+
+diabetes$Outcome <- factor(
+  ifelse(diabetes$diabetes == "pos", "Yes", "No"),
+  levels = c("Yes", "No")
+)
+
+diabetes$diabetes <- NULL
+
+train_index <- createDataPartition(
+  diabetes$Outcome,
+  p = 0.80,
+  list = FALSE
+)
+
+train_data <- diabetes[train_index, ]
+test_data <- diabetes[-train_index, ]
+
+# Logistic Regression
+set.seed(123)
+
+logistic_model <- train(
+  Outcome ~ .,
+  data = train_data,
+  method = "glm",
+  family = binomial,
+  metric = "ROC",
+  trControl = trainControl(
+    method = "repeatedcv",
+    number = 5,
+    repeats = 3,
+    classProbs = TRUE,
+    summaryFunction = twoClassSummary
+  ),
+  preProcess = c(
+    "medianImpute",
+    "center",
+    "scale"
+  )
+)
+
+summary(logistic_model$finalModel)
+
+# Random Forest
+set.seed(123)
+
+rf_model <- train(
+  Outcome ~ .,
+  data = train_data,
+  method = "rf",
+  metric = "ROC",
+  trControl = trainControl(
+    method = "repeatedcv",
+    number = 5,
+    repeats = 3,
+    classProbs = TRUE,
+    summaryFunction = twoClassSummary
+  ),
+  tuneLength = 5,
+  ntree = 500,
+  preProcess = "medianImpute"
+)
+
+print(rf_model)
+
+# Feature Importance
+importance <- varImp(rf_model)
+
+print(importance)
+
+plot(
+  importance,
+  main = "Random Forest Feature Importance"
+)
+
+
+```
+
