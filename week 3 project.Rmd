@@ -1,0 +1,349 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+#Dataset Importation
+```{r}
+data("penguins", package = "palmerpenguins")
+
+penguins_original <- penguins
+
+head(penguins_original)
+
+dim(penguins_original)
+
+str(penguins_original)
+
+summary(penguins_original)
+
+#Before-Preprocessing Snapshot
+knitr::kable(
+  head(penguins_original, 10),
+  caption = "Original Dataset: First Ten Observations"
+)
+
+#Missing Value Identification
+missing_summary <- penguins_original %>%
+  summarise(
+    across(
+      everything(),
+      ~ sum(is.na(.))
+    )
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Variable",
+    values_to = "Missing_Count"
+  ) %>%
+  mutate(
+    Missing_Percentage =
+      round(Missing_Count / nrow(penguins_original) * 100, 2)
+  )
+
+knitr::kable(
+  missing_summary,
+  caption = "Missing Value Assessment"
+)
+
+# Missing Value Visualization
+naniar::vis_miss(penguins_original)
+
+# Duplicate Record Identification
+duplicate_count <- sum(
+  duplicated(penguins_original)
+)
+
+print(duplicate_count)
+
+# Data Type Assessment
+sapply(penguins_original, class)
+
+# Handling Missing Numerical Values
+penguins_clean <- penguins_original %>%
+  mutate(
+    species = as.character(species),
+    island = as.character(island),
+    sex = as.character(sex)
+  ) %>%
+  group_by(species) %>%
+  mutate(
+    across(
+      c(
+        bill_length_mm,
+        bill_depth_mm,
+        flipper_length_mm,
+        body_mass_g
+      ),
+      ~ replace(
+        .x,
+        is.na(.x),
+        median(.x, na.rm = TRUE)
+      )
+    )
+  ) %>%
+  ungroup()
+
+# Handling Missing Categorical Values
+penguins_clean <- penguins_clean %>%
+  group_by(species) %>%
+  mutate(
+    sex = replace(
+      sex,
+      is.na(sex),
+      names(which.max(table(sex)))
+    )
+  ) %>%
+  ungroup()
+
+# Correcting Data Types
+penguins_clean <- penguins_clean %>%
+  mutate(
+    species = factor(species),
+    island = factor(island),
+    sex = factor(sex),
+    year = as.integer(year),
+    flipper_length_mm = as.integer(
+      round(flipper_length_mm)
+    ),
+    body_mass_g = as.integer(
+      round(body_mass_g)
+    )
+  )
+
+str(penguins_clean)
+
+# Standardizing Variable Names
+penguins_clean <- penguins_clean %>%
+  janitor::clean_names()
+
+# Checking Missing Values After Cleaning
+missing_after <- colSums(
+  is.na(penguins_clean)
+)
+
+print(missing_after)
+
+stopifnot(sum(missing_after) == 0)
+
+# Interquartile Range Method
+measurement_variables <- c(
+  "bill_length_mm",
+  "bill_depth_mm",
+  "flipper_length_mm",
+  "body_mass_g"
+)
+
+outlier_summary <- penguins_clean %>%
+  summarise(
+    across(
+      all_of(measurement_variables),
+      list(
+        Q1 = ~ quantile(.x, 0.25),
+        Q3 = ~ quantile(.x, 0.75),
+        IQR = ~ IQR(.x)
+      )
+    )
+  )
+
+print(outlier_summary)
+
+# Outlier Identification
+outlier_data <- penguins_clean %>%
+  pivot_longer(
+    cols = all_of(measurement_variables),
+    names_to = "Variable",
+    values_to = "Value"
+  ) %>%
+  group_by(Variable) %>%
+  mutate(
+    Q1 = quantile(Value, 0.25),
+    Q3 = quantile(Value, 0.75),
+    IQR_Value = IQR(Value),
+    Lower_Bound = Q1 - 1.5 * IQR_Value,
+    Upper_Bound = Q3 + 1.5 * IQR_Value,
+    Potential_Outlier =
+      Value < Lower_Bound | Value > Upper_Bound
+  ) %>%
+  ungroup()
+
+outlier_data %>%
+  group_by(Variable) %>%
+  summarise(
+    Potential_Outliers = sum(Potential_Outlier),
+    .groups = "drop"
+  )
+# Outlier Visualization
+penguins_clean %>%
+  pivot_longer(
+    cols = all_of(measurement_variables),
+    names_to = "Measurement",
+    values_to = "Value"
+  ) %>%
+  ggplot(
+    aes(
+      x = Measurement,
+      y = Value
+    )
+  ) +
+  geom_boxplot(fill = "skyblue") +
+  labs(
+    title = "Outlier Assessment of Penguin Measurements",
+    x = "Measurement",
+    y = "Observed Value"
+  ) +
+  theme_minimal()
+
+# Feature Engineering
+penguins_features <- penguins_clean %>%
+  mutate(
+    body_mass_kg = body_mass_g / 1000,
+
+    bill_ratio = bill_length_mm /
+      bill_depth_mm,
+
+    year = factor(year)
+  )
+
+head(penguins_features)
+
+# Categorical Variable Encoding
+encoding_recipe <- recipe(
+  ~ .,
+  data = penguins_features
+) %>%
+  step_dummy(
+    all_nominal_predictors(),
+    one_hot = TRUE
+  )
+
+encoding_prepared <- prep(
+  encoding_recipe,
+  training = penguins_features
+)
+
+penguins_encoded <- bake(
+  encoding_prepared,
+  new_data = NULL
+)
+
+head(penguins_encoded)
+
+# Numerical Scaling and Normalization
+scaling_recipe <- recipe(
+  ~ .,
+  data = penguins_features
+) %>%
+  step_dummy(
+    all_nominal_predictors(),
+    one_hot = TRUE
+  ) %>%
+  step_normalize(
+    all_numeric_predictors()
+  )
+
+scaling_prepared <- prep(
+  scaling_recipe,
+  training = penguins_features
+)
+
+penguins_scaled <- bake(
+  scaling_prepared,
+  new_data = NULL
+)
+
+head(penguins_scaled)
+
+# Cleaned Dataset 
+head(penguins_clean, 10)
+
+# Transformed Dataset
+head(penguins_features, 10)
+
+# Final Encoded and Scaled Dataset
+head(penguins_scaled, 10)
+
+# Dataset Dimension Comparison
+dimension_comparison <- tibble(
+  Stage = c(
+    "Original",
+    "Cleaned",
+    "Feature Engineered",
+    "Encoded and Scaled"
+  ),
+
+  Rows = c(
+    nrow(penguins_original),
+    nrow(penguins_clean),
+    nrow(penguins_features),
+    nrow(penguins_scaled)
+  ),
+
+  Columns = c(
+    ncol(penguins_original),
+    ncol(penguins_clean),
+    ncol(penguins_features),
+    ncol(penguins_scaled)
+  )
+)
+
+knitr::kable(
+  dimension_comparison,
+  caption = "Dataset Dimensions Before and After Preprocessing"
+)
+
+# Missing Value Validation
+stopifnot(
+  sum(is.na(penguins_clean)) == 0
+)
+
+# Row Count Validation
+stopifnot(
+  nrow(penguins_original) ==
+    nrow(penguins_clean)
+)
+
+# Data Type Validation
+stopifnot(
+  is.factor(penguins_clean$species),
+  is.factor(penguins_clean$island),
+  is.factor(penguins_clean$sex)
+)
+
+# Scaling Validation
+scaled_numeric <- penguins_scaled %>%
+  select(where(is.numeric))
+
+scaling_check <- scaled_numeric %>%
+  summarise(
+    across(
+      everything(),
+      ~ mean(.x, na.rm = TRUE)
+    )
+  )
+
+print(scaling_check)
+
+# Saving the Processed Dataset
+write.csv(
+  penguins_clean,
+  "penguins_cleaned.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  penguins_features,
+  "penguins_features.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  penguins_scaled,
+  "penguins_scaled.csv",
+  row.names = FALSE
+)
+
+
+
+```
+
